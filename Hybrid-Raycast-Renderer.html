@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ray-X | Mobile Hybrid Edition</title>
+    <style>
+        :root { --neon: #00ff41; --exit: #fde047; --bg: #020617; }
+        body { background: var(--bg); color: var(--neon); margin: 0; font-family: 'Courier New', monospace; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; user-select: none; touch-action: none; }
+        #game-wrapper { position: relative; border: 2px solid #1e293b; width: 960px; height: 540px; background: #000; overflow: hidden; }
+        canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+        
+        /* UI Panelleri */
+        .ui-panel { position: absolute; top: 15px; left: 15px; background: rgba(15, 23, 42, 0.95); padding: 10px; border: 1px solid #334155; font-size: 0.7rem; pointer-events: none; z-index: 10; }
+        #exit-pointer { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); color: var(--exit); font-weight: bold; font-size: 1rem; z-index: 10; }
+
+        /* MOBİL KONTROLLER */
+        #mobile-controls { position: absolute; bottom: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 20; display: none; }
+        #joystick-area { position: absolute; bottom: 40px; left: 40px; width: 120px; height: 120px; background: rgba(255,255,255,0.05); border: 2px solid rgba(0,255,65,0.2); border-radius: 50%; pointer-events: auto; }
+        #joystick-knob { position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; background: var(--neon); border-radius: 50%; transform: translate(-50%, -50%); opacity: 0.6; }
+        #jump-btn { position: absolute; bottom: 60px; right: 40px; width: 80px; height: 80px; background: rgba(0,255,65,0.2); border: 2px solid var(--neon); border-radius: 50%; color: var(--neon); font-weight: bold; pointer-events: auto; }
+
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(2, 6, 23, 0.95); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 100; }
+        .btn-action { background: var(--neon); color: black; border: none; padding: 15px 30px; font-size: 1rem; cursor: pointer; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrapper">
+        <canvas id="screen"></canvas>
+        <div id="exit-pointer">▲ EXIT ▲</div>
+        <div class="ui-panel">
+            Lvl: <b id="level-ui">1</b> | FPS: <b id="fps-ui">0</b>
+        </div>
+        
+        <!-- Mobil Kontrol Katmanı -->
+        <div id="mobile-controls">
+            <div id="joystick-area">
+                <div id="joystick-knob"></div>
+            </div>
+            <button id="jump-btn">JUMP</button>
+        </div>
+
+        <div id="game-over-screen" class="overlay">
+            <h1 style="color: #ef4444;">YAKALANDIN!</h1>
+            <button class="btn-action" onclick="resetGame()">YENİDEN DENE</button>
+        </div>
+
+        <div id="next-level-screen" class="overlay">
+            <h1>KAT GEÇİLDİ!</h1>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('screen');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 960; canvas.height = 540;
+
+        let mapSize = 12, map = [], level = 1, gameOver = false;
+        let player = { x: 2, y: 2, dir: 0, z: 0, zVel: 0, moveSpeed: 0.025 };
+        let enemies = [], keys = {}, exitPos = { x: 0, y: 0 };
+        
+        // MOBİL DURUMU
+        const isMobile = ('ontouchstart' in window);
+        if(isMobile) document.getElementById('mobile-controls').style.display = 'block';
+
+        // 1. MOUSE VE DOKUNMATİK BAKIŞ
+        let lastTouchX = 0;
+        canvas.addEventListener('click', () => { if(!isMobile && !gameOver) canvas.requestPointerLock(); });
+        
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === canvas && !gameOver) player.dir += e.movementX * 0.002;
+        });
+
+        canvas.addEventListener('touchstart', (e) => { lastTouchX = e.touches[0].clientX; });
+        canvas.addEventListener('touchmove', (e) => {
+            if(!gameOver) {
+                let touchX = e.touches[0].clientX;
+                player.dir += (touchX - lastTouchX) * 0.005; // Hassaslık
+                lastTouchX = touchX;
+            }
+        });
+
+        // 2. JOYSTICK MANTIĞI
+        let joyActive = false, joyX = 0, joyY = 0;
+        const joyArea = document.getElementById('joystick-area');
+        const joyKnob = document.getElementById('joystick-knob');
+
+        joyArea.addEventListener('touchstart', () => joyActive = true);
+        document.addEventListener('touchmove', (e) => {
+            if(!joyActive) return;
+            const rect = joyArea.getBoundingClientRect();
+            const centerX = rect.left + rect.width/2;
+            const centerY = rect.top + rect.height/2;
+            let dx = e.touches[0].clientX - centerX;
+            let dy = e.touches[0].clientY - centerY;
+            const dist = Math.min(Math.sqrt(dx*dx + dy*dy), 50);
+            const angle = Math.atan2(dy, dx);
+            
+            joyX = Math.cos(angle) * (dist/50);
+            joyY = Math.sin(angle) * (dist/50);
+            
+            joyKnob.style.transform = `translate(calc(-50% + ${Math.cos(angle)*dist}px), calc(-50% + ${Math.sin(angle)*dist}px))`;
+        });
+        document.addEventListener('touchend', () => {
+            joyActive = false; joyX = 0; joyY = 0;
+            joyKnob.style.transform = `translate(-50%, -50%)`;
+        });
+
+        document.getElementById('jump-btn').addEventListener('touchstart', () => { if(player.z === 0) player.zVel = 0.07; });
+
+        // 3. OYUN MANTIĞI (Önceki kararlı sürümden)
+        function generateMap(size) {
+            let newMap = Array(size).fill().map(() => Array(size).fill(1));
+            let x = 2, y = 2; newMap[y][x] = 0;
+            while (x < size-2 || y < size-2) {
+                if (Math.random() > 0.5 && x < size-2) x++; else if (y < size-2) y++;
+                newMap[y][x] = 0;
+                if (y+1 < size-1) newMap[y+1][x] = 0;
+                if (x+1 < size-1) newMap[y][x+1] = 0;
+            }
+            for(let i=1; i<size-1; i++) for(let j=1; j<size-1; j++) if(Math.random() > 0.6) newMap[i][j] = 0;
+            for(let i=1; i<5; i++) for(let j=1; j<5; j++) newMap[i][j] = 0;
+            newMap[size-2][size-2] = 4; exitPos = { x: size-1.5, y: size-1.5 };
+            return newMap;
+        }
+
+        function spawnEnemies() {
+            enemies = [];
+            for(let i=0; i < Math.min(level, 4); i++) {
+                enemies.push({ x: mapSize-3, y: mapSize-3-(i*1.5), speed: 0.005+(level*0.001) });
+            }
+        }
+
+        function initLevel() {
+            map = generateMap(mapSize); player.x = 2.5; player.y = 2.5; player.dir = 0;
+            spawnEnemies(); document.getElementById('level-ui').innerText = level;
+            gameOver = false;
+        }
+
+        function resetGame() {
+            level = 1; mapSize = 12; document.getElementById('game-over-screen').style.display = 'none'; initLevel();
+        }
+
+        window.onkeydown = (e) => keys[e.code] = true;
+        window.onkeyup = (e) => keys[e.code] = false;
+
+        function update() {
+            if(gameOver || document.getElementById('next-level-screen').style.display === 'flex') return;
+
+            // HAREKET BİRLEŞTİRME (Klavye + Joystick)
+            let s = keys['ShiftLeft'] ? 0.045 : player.moveSpeed;
+            if (keys['KeyW']) move(s); if (keys['KeyS']) move(-s);
+            if (keys['KeyA']) strafe(-s); if (keys['KeyD']) strafe(s);
+            
+            // Joystick Hareket
+            if(joyActive) {
+                move(-joyY * s);
+                strafe(joyX * s);
+            }
+
+            if (keys['Space'] && player.z === 0) player.zVel = 0.07;
+            player.z += player.zVel;
+            if (player.z > 0) player.zVel -= 0.004; else { player.z = 0; player.zVel = 0; }
+
+            enemies.forEach(en => {
+                let dx = player.x - en.x, dy = player.y - en.y, dist = Math.sqrt(dx*dx + dy*dy) || 0.1;
+                if(dist < 0.35) {
+                    gameOver = true; document.getElementById('game-over-screen').style.display = 'flex';
+                    if(!isMobile) document.exitPointerLock();
+                }
+                let nx = en.x + (dx/dist) * en.speed, ny = en.y + (dy/dist) * en.speed;
+                if(map[Math.floor(en.y)][Math.floor(nx)] === 0) en.x = nx;
+                if(map[Math.floor(ny)][Math.floor(en.x)] === 0) en.y = ny;
+            });
+
+            let angleToExit = Math.atan2(exitPos.y - player.y, exitPos.x - player.x) - player.dir;
+            document.getElementById('exit-pointer').style.transform = `translateX(-50%) rotate(${angleToExit}rad)`;
+
+            if(map[Math.floor(player.y)] && map[Math.floor(player.y)][Math.floor(player.x)] === 4) {
+                document.getElementById('next-level-screen').style.display = 'flex';
+                setTimeout(() => { level++; mapSize += 2; document.getElementById('next-level-screen').style.display = 'none'; initLevel(); }, 1000);
+            }
+        }
+
+        function move(s) {
+            let nx = player.x + Math.cos(player.dir)*s, ny = player.y + Math.sin(player.dir)*s;
+            if(map[Math.floor(player.y)][Math.floor(nx)] !== 1) player.x = nx;
+            if(map[Math.floor(ny)][Math.floor(player.x)] !== 1) player.y = ny;
+        }
+
+        function strafe(s) {
+            let nx = player.x + Math.cos(player.dir + Math.PI/2)*s, ny = player.y + Math.sin(player.dir + Math.PI/2)*s;
+            if(map[Math.floor(player.y)][Math.floor(nx)] !== 1) player.x = nx;
+            if(map[Math.floor(ny)][Math.floor(player.x)] !== 1) player.y = ny;
+        }
+
+        function render() {
+            ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, canvas.width, canvas.height/2 + player.z*400);
+            ctx.fillStyle = '#1e293b'; ctx.fillRect(0, canvas.height/2 + player.z*400, canvas.width, canvas.height);
+
+            const FOV = Math.PI / 3;
+            for (let i = 0; i < canvas.width; i++) {
+                let rayAngle = (player.dir - FOV/2) + (i / canvas.width) * FOV;
+                let d = 0, hit = 0, cos = Math.cos(rayAngle), sin = Math.sin(rayAngle);
+                while(hit === 0 && d < 15) {
+                    d += 0.05;
+                    let tx = Math.floor(player.x + cos*d), ty = Math.floor(player.y + sin*d);
+                    if(map[ty] && map[ty][tx]) hit = map[ty][tx];
+                }
+                let realD = (d * Math.cos(rayAngle - player.dir)) || 0.1;
+                let lineH = canvas.height / realD;
+                let color = hit === 4 ? [253, 224, 71] : [71, 85, 105], shade = hit === 4 ? 1.2 : 1 - (d/15);
+                ctx.strokeStyle = `rgb(${color[0]*shade}, ${color[1]*shade}, ${color[2]*shade})`;
+                ctx.beginPath();
+                ctx.moveTo(i, (canvas.height/2 - lineH/2) + (player.z*400/realD));
+                ctx.lineTo(i, (canvas.height/2 + lineH/2) + (player.z*400/realD));
+                ctx.stroke();
+            }
+
+            enemies.forEach(en => {
+                let dx = en.x - player.x, dy = en.y - player.y, dist = Math.sqrt(dx*dx + dy*dy) || 0.1;
+                let angle = Math.atan2(dy, dx) - player.dir;
+                while(angle < -Math.PI) angle += 2*Math.PI; while(angle > Math.PI) angle -= 2*Math.PI;
+
+                if(Math.abs(angle) < FOV/2) {
+                    let sx = (0.5 * (angle / (FOV/2)) + 0.5) * canvas.width, sh = canvas.height / dist;
+                    let jump = (player.z*400/dist), op = 1 - dist/12;
+                    ctx.fillStyle = `rgba(244, 114, 182, ${op})`;
+                    ctx.fillRect(sx - sh/4, (canvas.height/2 - sh/4) + jump, sh/2, sh/2.5);
+                    if(dist < 8) {
+                        ctx.fillStyle = `rgba(255, 255, 255, ${op})`;
+                        ctx.fillRect(sx-sh/8, (canvas.height/2-sh/6)+jump, sh/12, sh/12);
+                        ctx.fillRect(sx+sh/20, (canvas.height/2-sh/6)+jump, sh/12, sh/12);
+                        ctx.fillStyle = `rgba(0, 0, 0, ${op})`;
+                        ctx.fillRect(sx-sh/10, (canvas.height/2-sh/7)+jump, sh/30, sh/30);
+                        ctx.fillRect(sx+sh/15, (canvas.height/2-sh/7)+jump, sh/30, sh/30);
+                    }
+                }
+            });
+        }
+
+        initLevel();
+        let lastT = performance.now();
+        function loop(t) {
+            document.getElementById('fps-ui').innerText = Math.round(1000/(t-lastT || 1));
+            lastT = t; update(); render();
+            requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
